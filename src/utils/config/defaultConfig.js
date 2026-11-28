@@ -48,9 +48,11 @@ export const DEFAULT_CONFIG = {
   },
 
   currency: {
-    SCORE_THRESHOLD: 0.1,
+    SCORE_THRESHOLD: 0.25,
     MAX_FRAMES: 7,
     MIN_APPEARANCE_COUNT: 2,
+    SAME_CLASS_IOU_THRESHOLD: 0.45,
+    DIFF_CLASS_IOU_THRESHOLD: 0.75,
   },
 
   obstacle: {

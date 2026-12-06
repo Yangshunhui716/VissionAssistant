@@ -489,10 +489,10 @@ const AppContent: React.FC = () => {
         }}
         onMicPress={() => {
           if (appState === 'LISTENING') {
-            manualStop();
             if (stopFeedback) {
               stopFeedback(true);
             }
+            manualStop();
           } else {
             manualWakeUp();
           }

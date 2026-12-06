@@ -2,12 +2,22 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DEFAULT_CONFIG } from './defaultConfig';
 
 export const RUNTIME_CONFIG_KEY = '@vissionassistant_runtime_config';
+export const RUNTIME_CONFIG_VERSION_KEY =
+  '@vissionassistant_runtime_config_version';
+export const CONFIG_SCHEMA_VERSION = '2';
 
 export async function loadRuntimeConfig() {
   try {
-    const saved = await AsyncStorage.getItem(RUNTIME_CONFIG_KEY);
+    const [saved, savedVersion] = await Promise.all([
+      AsyncStorage.getItem(RUNTIME_CONFIG_KEY),
+      AsyncStorage.getItem(RUNTIME_CONFIG_VERSION_KEY),
+    ]);
 
-    if (!saved) {
+    if (!saved || savedVersion !== CONFIG_SCHEMA_VERSION) {
+      await AsyncStorage.multiSet([
+        [RUNTIME_CONFIG_KEY, JSON.stringify(DEFAULT_CONFIG)],
+        [RUNTIME_CONFIG_VERSION_KEY, CONFIG_SCHEMA_VERSION],
+      ]);
       return DEFAULT_CONFIG;
     }
 
@@ -78,7 +88,10 @@ export async function loadRuntimeConfig() {
 
 export async function saveRuntimeConfig(config) {
   try {
-    await AsyncStorage.setItem(RUNTIME_CONFIG_KEY, JSON.stringify(config));
+    await AsyncStorage.multiSet([
+      [RUNTIME_CONFIG_KEY, JSON.stringify(config)],
+      [RUNTIME_CONFIG_VERSION_KEY, CONFIG_SCHEMA_VERSION],
+    ]);
   } catch (error) {
     console.warn('[RuntimeConfig] Save failed:', error);
   }
@@ -86,7 +99,10 @@ export async function saveRuntimeConfig(config) {
 
 export async function resetRuntimeConfig() {
   try {
-    await AsyncStorage.removeItem(RUNTIME_CONFIG_KEY);
+    await AsyncStorage.multiRemove([
+      RUNTIME_CONFIG_KEY,
+      RUNTIME_CONFIG_VERSION_KEY,
+    ]);
   } catch (error) {
     console.warn('[RuntimeConfig] Reset failed:', error);
   }

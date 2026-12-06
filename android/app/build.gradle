@@ -82,8 +82,8 @@ android {
         applicationId "com.vissionassistant"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 28
-        versionName "1.0.16"
+        versionCode 29
+        versionName "1.0.17"
     }
     signingConfigs {
         debug {

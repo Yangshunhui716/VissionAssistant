@@ -4,7 +4,7 @@ import { DEFAULT_CONFIG } from './defaultConfig';
 export const RUNTIME_CONFIG_KEY = '@vissionassistant_runtime_config';
 export const RUNTIME_CONFIG_VERSION_KEY =
   '@vissionassistant_runtime_config_version';
-export const CONFIG_SCHEMA_VERSION = '2';
+export const CONFIG_SCHEMA_VERSION = '3';
 
 export async function loadRuntimeConfig() {
   try {

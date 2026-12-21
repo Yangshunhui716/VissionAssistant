@@ -1,8 +1,8 @@
 export const PROMPTS = {
   system: {
     sleeping: {
-      ui: 'Đang ngủ...\n(Gọi "Xin chào" / "Trợ lý")',
-      tts: 'Tôi đang ngủ! Gọi "Xin chào" hoặc "Trợ lý" để đánh thức',
+      ui: 'Đang ngủ...\n(Gọi "Vi Tần" để đánh thức)',
+      tts: 'Tôi đang ngủ! Gọi Vi Tần để đánh thức',
       priority: 7,
     },
     wakingUp: {

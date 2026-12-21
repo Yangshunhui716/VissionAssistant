@@ -63,8 +63,10 @@ export const ALIAS_MAP = {
   'kìm': 'tìm'
 }
 
+export const WAKE_PHRASE = 'vi tần';
+
 export const WAKE_GRAMMAR = [
-  'xin', 'chào', 'trợ', 'lý', 'chú', 'ý', 'cảnh', 'báo', 
+  'vi', 'tần',
   '[unk]'
 ];
 

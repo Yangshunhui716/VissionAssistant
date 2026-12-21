@@ -4,7 +4,9 @@ import * as vosk from 'react-native-vosk';
 import {
   COMMAND_GRAMMAR,
   WAKE_GRAMMAR,
+  WAKE_PHRASE,
 } from '../utils/languageProcessor/grammar';
+import { createWakeStabilityGate } from '../utils/languageProcessor/wakeWordGate';
 import { analyzeCommand } from '../utils/languageProcessor/intentAnalyzer';
 import { PROMPTS } from '../utils/languageProcessor/feedbackPrompts';
 import { useRuntimeConfig } from '../context/RuntimeConfigContext';
@@ -20,6 +22,7 @@ export const useVoiceCommand = (
   setIsScanningCurrency,
   setIsScanningText,
   stopFeedback,
+  isTtsSpeaking,
 ) => {
   const { config } = useRuntimeConfig();
   const voiceConfig = config.voice;
@@ -29,12 +32,15 @@ export const useVoiceCommand = (
   const voiceConfigRef = useRef(voiceConfig);
   const intentConfigRef = useRef(intentConfig);
   const debugConfigRef = useRef(debugConfig);
+  const isTtsSpeakingRef = useRef(isTtsSpeaking);
+  const wakeGateRef = useRef(createWakeStabilityGate());
 
   useEffect(() => {
     voiceConfigRef.current = voiceConfig;
     intentConfigRef.current = intentConfig;
     debugConfigRef.current = debugConfig;
-  }, [voiceConfig, intentConfig, debugConfig]);
+    isTtsSpeakingRef.current = isTtsSpeaking;
+  }, [voiceConfig, intentConfig, debugConfig, isTtsSpeaking]);
 
   const stateRef = useRef('SLEEP');
   const timeoutRef = useRef(null);
@@ -65,6 +71,7 @@ export const useVoiceCommand = (
       }
 
       isSwitching.current = true;
+      wakeGateRef.current.reset();
       ignoreWakeRef.current = Date.now() + voiceConfigRef.current.WAKE_LOCK_MS;
       changeState('SLEEP', PROMPTS.system.sleeping);
 
@@ -75,8 +82,14 @@ export const useVoiceCommand = (
 
         if (isCancelledRef.current) return;
 
+        const cfg = voiceConfigRef.current;
         await vosk.start({
           grammar: WAKE_GRAMMAR,
+          vadEnabled: Boolean(cfg.VAD_ENABLED),
+          vadSnrMarginDb: cfg.VAD_SNR_MARGIN_DB,
+          vadMinDb: cfg.VAD_MIN_DB,
+          vadHangoverMs: cfg.VAD_HANGOVER_MS,
+          vadCalibrationMs: cfg.VAD_CALIBRATION_MS,
         });
       }
     } catch (e) {
@@ -93,6 +106,7 @@ export const useVoiceCommand = (
     if (isSwitching.current) return;
 
     isSwitching.current = true;
+    wakeGateRef.current.reset();
 
     try {
       if (stopFeedback) {
@@ -238,6 +252,28 @@ export const useVoiceCommand = (
 
     initializeVosk();
 
+    const handleSleepWakeCandidate = (rawText, isFinalResult) => {
+      if (Date.now() < ignoreWakeRef.current) {
+        return;
+      }
+
+      if (isTtsSpeakingRef.current && isTtsSpeakingRef.current()) {
+        return;
+      }
+
+      const gateDecision = wakeGateRef.current.evaluate(rawText, Date.now(), {
+        phrase: WAKE_PHRASE,
+        WAKE_STABILITY_FRAMES: voiceConfigRef.current.WAKE_STABILITY_FRAMES,
+        WAKE_STABILITY_WINDOW_MS:
+          voiceConfigRef.current.WAKE_STABILITY_WINDOW_MS,
+        isFinalResult,
+      });
+
+      if (gateDecision.triggered) {
+        switchToListening();
+      }
+    };
+
     const voskResult = vosk.onPartialResult(res => {
       if (isSwitching.current) return;
 
@@ -249,13 +285,7 @@ export const useVoiceCommand = (
       }
 
       if (stateRef.current === 'SLEEP') {
-        if (Date.now() < ignoreWakeRef.current) {
-          return;
-        }
-
-        if (text.match(/(xin chào|trợ lý)/)) {
-          switchToListening();
-        }
+        handleSleepWakeCandidate(text, false);
       } else if (stateRef.current === 'LISTENING') {
         if (timeoutRef.current !== null) {
           clearTimeout(timeoutRef.current);
@@ -275,6 +305,20 @@ export const useVoiceCommand = (
       }
     });
 
+    const voskSleepFinalResult = vosk.onResult(res => {
+      if (isSwitching.current) return;
+
+      const text = (res || '').toString().toLowerCase().trim();
+      if (!text) return;
+
+      if (stateRef.current === 'SLEEP') {
+        if (debugConfigRef.current.logging) {
+          console.log('KẾT QUẢ VOSK FINAL (SLEEP): ', text);
+        }
+        handleSleepWakeCandidate(text, true);
+      }
+    });
+
     return () => {
       isCancelledRef.current = true;
 
@@ -291,6 +335,7 @@ export const useVoiceCommand = (
       vosk.stop();
       vosk.unload();
       voskResult.remove();
+      voskSleepFinalResult.remove();
 
       isModelLoaded.current = false;
     };

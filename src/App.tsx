@@ -64,7 +64,7 @@ const AppContent: React.FC = () => {
 
   const { config, isLoaded } = useRuntimeConfig();
 
-  const { uiTranscript, playFeedback, stopFeedback, haptics } =
+  const { uiTranscript, playFeedback, stopFeedback, isTtsSpeaking, haptics } =
     useFeedbackController();
 
   const { manualWakeUp, manualStop } = useVoiceCommand(
@@ -78,6 +78,7 @@ const AppContent: React.FC = () => {
     setIsScanningCurrency,
     setIsScanningText,
     stopFeedback,
+    isTtsSpeaking,
   );
 
   const handleSearchComplete = useCallback(

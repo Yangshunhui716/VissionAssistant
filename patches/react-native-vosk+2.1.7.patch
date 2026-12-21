@@ -1,0 +1,376 @@
+diff --git a/node_modules/react-native-vosk/android/src/main/java/com/vosk/VoskModule.kt b/node_modules/react-native-vosk/android/src/main/java/com/vosk/VoskModule.kt
+index c2c4d64..503463b 100644
+--- a/node_modules/react-native-vosk/android/src/main/java/com/vosk/VoskModule.kt
++++ b/node_modules/react-native-vosk/android/src/main/java/com/vosk/VoskModule.kt
+@@ -1,5 +1,11 @@
+ package com.vosk
+ 
++import android.annotation.SuppressLint
++import android.media.AudioFormat
++import android.media.AudioRecord
++import android.media.MediaRecorder
++import android.os.Handler
++import android.os.Looper
+ import android.util.Log
+ import com.facebook.react.bridge.Promise
+ import com.facebook.react.bridge.ReactApplicationContext
+@@ -8,6 +14,10 @@ import com.facebook.react.bridge.ReadableMap
+ import com.facebook.react.module.annotations.ReactModule
+ import com.facebook.react.modules.core.DeviceEventManagerModule
+ import java.io.IOException
++import kotlin.math.log10
++import kotlin.math.max
++import kotlin.math.roundToInt
++import kotlin.math.sqrt
+ import org.json.JSONObject
+ import org.vosk.Model
+ import org.vosk.Recognizer
+@@ -22,6 +32,10 @@ class VoskModule(reactContext: ReactApplicationContext) :
+ 
+   private var model: Model? = null
+   private var speechService: SpeechService? = null
++  private var vadRecorder: AudioRecord? = null
++  private var vadThread: Thread? = null
++  @Volatile private var vadRunning = false
++  private val mainHandler = Handler(Looper.getMainLooper())
+   private var context: ReactApplicationContext? = reactContext
+   private var recognizer: Recognizer? = null
+   private var sampleRate = 16000.0f
+@@ -130,23 +144,266 @@ class VoskModule(reactContext: ReactApplicationContext) :
+     }
+   }
+ 
++  private fun getDoubleOption(options: ReadableMap?, key: String, fallback: Double): Double {
++    return if (options != null && options.hasKey(key) && !options.isNull(key)) {
++      options.getDouble(key)
++    } else {
++      fallback
++    }
++  }
++
++  private fun feedRecognizerFrame(activeRecognizer: Recognizer, samples: ShortArray, count: Int) {
++    if (activeRecognizer.acceptWaveForm(samples, count)) {
++      val res = activeRecognizer.result
++      mainHandler.post {
++        if (vadRunning) {
++          onResult(res)
++        }
++      }
++    } else {
++      val partial = activeRecognizer.partialResult
++      mainHandler.post {
++        if (vadRunning) {
++          onPartialResult(partial)
++        }
++      }
++    }
++  }
++
++  @SuppressLint("MissingPermission")
++  private fun startEnergyGatedListening(activeRecognizer: Recognizer, options: ReadableMap?) {
++    val snrMarginDb = getDoubleOption(options, "vadSnrMarginDb", 12.0)
++    val minSpeechDb = getDoubleOption(options, "vadMinDb", -45.0)
++    val hangoverMs = getDoubleOption(options, "vadHangoverMs", 600.0).toLong().coerceAtLeast(100L)
++    val calibrationMs =
++            getDoubleOption(options, "vadCalibrationMs", 1000.0).toLong().coerceAtLeast(200L)
++    val timeoutMs =
++            if (options != null && options.hasKey("timeout") && !options.isNull("timeout")) {
++              options.getInt("timeout")
++            } else {
++              -1
++            }
++
++    val sampleRateInt = sampleRate.toInt()
++    val frameShorts = (sampleRate * 0.1f).roundToInt().coerceAtLeast(512)
++    val minBufBytes =
++            AudioRecord.getMinBufferSize(
++                    sampleRateInt,
++                    AudioFormat.CHANNEL_IN_MONO,
++                    AudioFormat.ENCODING_PCM_16BIT
++            )
++    val recordBufBytes =
++            max(frameShorts * 4, if (minBufBytes > 0) minBufBytes * 2 else frameShorts * 4)
++
++    val recorder =
++            AudioRecord(
++                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
++                    sampleRateInt,
++                    AudioFormat.CHANNEL_IN_MONO,
++                    AudioFormat.ENCODING_PCM_16BIT,
++                    recordBufBytes
++            )
++    if (recorder.state != AudioRecord.STATE_INITIALIZED) {
++      recorder.release()
++      throw IOException("Failed to initialize recorder. Microphone might be already in use.")
++    }
++
++    vadRecorder = recorder
++    vadRunning = true
++
++    val worker =
++            Thread(
++                    {
++                      val buffer = ShortArray(frameShorts)
++                      val preRollMaxFrames = 2
++                      val preRollQueue = ArrayDeque<Pair<ShortArray, Int>>(preRollMaxFrames)
++                      val targetCalibrationFrames = max(1, (calibrationMs / 100L).toInt())
++                      val timeoutSamples =
++                              if (timeoutMs > 0) (timeoutMs.toLong() * sampleRateInt) / 1000L
++                              else -1L
++
++                      var noiseFloorDb = -52.0
++                      var calibrationFrames = 0
++                      var speechActive = false
++                      var lastSpeechTimeMs = 0L
++                      var processedSamples = 0L
++                      var timedOut = false
++                      var lastVadLogMs = 0L
++
++                      try {
++                        recorder.startRecording()
++                        if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
++                          throw IOException(
++                                  "Failed to start recording. Microphone might be already in use."
++                          )
++                        }
++
++                        while (vadRunning && !Thread.currentThread().isInterrupted) {
++                          if (timeoutSamples > 0 && processedSamples >= timeoutSamples) {
++                            timedOut = true
++                            break
++                          }
++
++                          val nread = recorder.read(buffer, 0, buffer.size)
++                          if (nread < 0) {
++                            if (vadRunning) {
++                              throw IOException("Error reading audio buffer: $nread")
++                            }
++                            break
++                          }
++                          if (nread == 0) continue
++
++                          var sumSq = 0.0
++                          for (i in 0 until nread) {
++                            val s = buffer[i].toDouble()
++                            sumSq += s * s
++                          }
++                          val rms = sqrt(sumSq / nread.toDouble())
++                          val frameDb = 20.0 * log10(max(rms, 1.0) / 32768.0)
++
++                          if (calibrationFrames < targetCalibrationFrames &&
++                                          !speechActive &&
++                                          frameDb < noiseFloorDb + 8.0) {
++                            noiseFloorDb =
++                                    if (calibrationFrames == 0) {
++                                      frameDb.coerceIn(-75.0, -25.0)
++                                    } else {
++                                      val alpha = if (frameDb < noiseFloorDb) 0.30 else 0.08
++                                      (noiseFloorDb * (1.0 - alpha) + frameDb * alpha).coerceIn(
++                                              -75.0,
++                                              -25.0
++                                      )
++                                    }
++                            calibrationFrames++
++                          }
++
++                          val thresholdDb = max(minSpeechDb, noiseFloorDb + snrMarginDb)
++                          val nowMs = System.currentTimeMillis()
++
++                          if (frameDb >= thresholdDb) {
++                            if (!speechActive) {
++                              speechActive = true
++                              Log.d(
++                                      NAME,
++                                      "VAD gate OPEN: db=%.1f threshold=%.1f floor=%.1f"
++                                              .format(frameDb, thresholdDb, noiseFloorDb)
++                              )
++                              for (preFrame in preRollQueue) {
++                                feedRecognizerFrame(
++                                        activeRecognizer,
++                                        preFrame.first,
++                                        preFrame.second
++                                )
++                              }
++                              preRollQueue.clear()
++                            }
++                            lastSpeechTimeMs = nowMs
++                            feedRecognizerFrame(activeRecognizer, buffer, nread)
++                            processedSamples += nread
++                          } else if (speechActive && (nowMs - lastSpeechTimeMs) <= hangoverMs) {
++                            feedRecognizerFrame(activeRecognizer, buffer, nread)
++                            processedSamples += nread
++                          } else {
++                            if (speechActive) {
++                              speechActive = false
++                              val finalRes = activeRecognizer.finalResult
++                              mainHandler.post {
++                                if (vadRunning && finalRes != null) {
++                                  onFinalResult(finalRes)
++                                }
++                              }
++                              activeRecognizer.reset()
++                              Log.d(
++                                      NAME,
++                                      "VAD gate CLOSE: floor=%.1f threshold=%.1f"
++                                              .format(noiseFloorDb, thresholdDb)
++                              )
++                            } else {
++                              if (preRollQueue.size >= preRollMaxFrames) {
++                                preRollQueue.removeFirst()
++                              }
++                              preRollQueue.addLast(Pair(buffer.copyOf(nread), nread))
++
++                              val alpha = if (frameDb < noiseFloorDb) 0.12 else 0.015
++                              noiseFloorDb =
++                                      (noiseFloorDb * (1.0 - alpha) + frameDb * alpha).coerceIn(
++                                              -75.0,
++                                              -25.0
++                                      )
++
++                              if (nowMs - lastVadLogMs >= 5000L) {
++                                lastVadLogMs = nowMs
++                                Log.d(
++                                        NAME,
++                                        "VAD idle: db=%.1f floor=%.1f threshold=%.1f"
++                                                .format(frameDb, noiseFloorDb, thresholdDb)
++                                )
++                              }
++                            }
++                          }
++                        }
++
++                        if (timedOut && vadRunning) {
++                          vadRunning = false
++                          mainHandler.post { onTimeout() }
++                        } else if (vadRunning) {
++                          val finalRes = activeRecognizer.finalResult
++                          mainHandler.post {
++                            if (vadRunning && finalRes != null) {
++                              onFinalResult(finalRes)
++                            }
++                          }
++                        }
++                      } catch (e: Exception) {
++                        if (vadRunning && !Thread.currentThread().isInterrupted) {
++                          Log.w(NAME, "VAD audio loop error", e)
++                          mainHandler.post { onError(e) }
++                        }
++                      } finally {
++                        try {
++                          if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
++                            recorder.stop()
++                          }
++                        } catch (_: Exception) {}
++                      }
++                    },
++                    "VoskVadThread"
++            )
++    vadThread = worker
++    worker.start()
++  }
++
+   override fun start(options: ReadableMap?, promise: Promise) {
+     if (model == null) {
+       promise.reject(IOException("Model is not loaded yet"))
+       return
+     }
+-    if (speechService != null) {
++    if (speechService != null || vadThread != null) {
+       promise.reject(IOException("Recognizer is already in use"))
+       return
+     }
+     try {
+-      recognizer =
++      val activeRecognizer =
+               if (options != null && options.hasKey("grammar") && !options.isNull("grammar")) {
+                 Recognizer(model, sampleRate, makeGrammar(options.getArray("grammar")!!))
+               } else {
+                 Recognizer(model, sampleRate)
+               }
+-      speechService = SpeechService(recognizer, sampleRate)
++      recognizer = activeRecognizer
++
++      val vadEnabled =
++              options != null &&
++                      options.hasKey("vadEnabled") &&
++                      !options.isNull("vadEnabled") &&
++                      options.getBoolean("vadEnabled")
++
++      if (vadEnabled) {
++        startEnergyGatedListening(activeRecognizer, options)
++        promise.resolve("Recognizer successfully started (VAD enabled)")
++        return
++      }
++
++      speechService = SpeechService(activeRecognizer, sampleRate)
+       val started =
+               if (options != null && options.hasKey("timeout") && !options.isNull("timeout")) {
+                 speechService?.startListening(this, options.getInt("timeout")) ?: false
+@@ -159,7 +416,7 @@ class VoskModule(reactContext: ReactApplicationContext) :
+         cleanRecognizer()
+         promise.reject(IOException("Recognizer couldn't be started"))
+       }
+-    } catch (e: IOException) {
++    } catch (e: Exception) {
+       cleanRecognizer()
+       promise.reject(e)
+     }
+@@ -172,6 +429,27 @@ class VoskModule(reactContext: ReactApplicationContext) :
+       }
+       isStopping = true
+       try {
++        vadRunning = false
++        vadRecorder?.let {
++          try {
++            if (it.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
++              it.stop()
++            }
++          } catch (_: Exception) {}
++        }
++        vadThread?.let {
++          it.interrupt()
++          try {
++            it.join(500)
++          } catch (_: InterruptedException) {}
++          vadThread = null
++        }
++        vadRecorder?.let {
++          try {
++            it.release()
++          } catch (_: Exception) {}
++          vadRecorder = null
++        }
+         speechService?.let {
+           it.stop()
+           it.shutdown()
+diff --git a/node_modules/react-native-vosk/src/NativeVosk.ts b/node_modules/react-native-vosk/src/NativeVosk.ts
+index fe1dce5..aef0761 100644
+--- a/node_modules/react-native-vosk/src/NativeVosk.ts
++++ b/node_modules/react-native-vosk/src/NativeVosk.ts
+@@ -11,6 +11,26 @@ export type VoskOptions = {
+    * Timeout in milliseconds to listen.
+    */
+   timeout?: number;
++  /**
++   * Enable native RMS/dBFS Adaptive Energy Gate (VAD) before feeding audio to Vosk.
++   */
++  vadEnabled?: boolean;
++  /**
++   * Dynamic SNR margin in dB above tracked noise floor (default: 12 dB).
++   */
++  vadSnrMarginDb?: number;
++  /**
++   * Absolute minimum dBFS floor to open the energy gate (default: -45 dBFS).
++   */
++  vadMinDb?: number;
++  /**
++   * Post-speech hangover duration in ms before closing the gate (default: 600 ms).
++   */
++  vadHangoverMs?: number;
++  /**
++   * Initial ambient noise-floor calibration window in ms (default: 1000 ms).
++   */
++  vadCalibrationMs?: number;
+ };
+ 
+ export interface Spec extends TurboModule {

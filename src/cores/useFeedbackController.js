@@ -11,6 +11,8 @@ export const useFeedbackController = () => {
   const [uiTranscript, setUiTranscript] = useState('Đang chờ khởi tạo...');
   const currentPriorityRef = useRef(feedbackConfig.PRIORITY_IDLE);
   const lastActionTimeRef = useRef(Date.now());
+  const isTtsSpeakingRef = useRef(false);
+  const lastTtsEndTimeRef = useRef(0);
 
   useEffect(() => {
     Tts.setDefaultLanguage(feedbackConfig.DEFAULT_LANGUAGE);
@@ -18,18 +20,32 @@ export const useFeedbackController = () => {
   }, [feedbackConfig.DEFAULT_LANGUAGE, feedbackConfig.TTS_RATE]);
 
   useEffect(() => {
+    const onStart = () => {
+      isTtsSpeakingRef.current = true;
+    };
+
     const onFinish = () => {
       currentPriorityRef.current = feedbackConfig.PRIORITY_IDLE;
+      if (isTtsSpeakingRef.current) {
+        lastTtsEndTimeRef.current = Date.now();
+      }
+      isTtsSpeakingRef.current = false;
     };
 
     const onCancel = () => {
       currentPriorityRef.current = feedbackConfig.PRIORITY_IDLE;
+      if (isTtsSpeakingRef.current) {
+        lastTtsEndTimeRef.current = Date.now();
+      }
+      isTtsSpeakingRef.current = false;
     };
 
+    const startListener = Tts.addEventListener('tts-start', onStart);
     const finishListener = Tts.addEventListener('tts-finish', onFinish);
     const cancelListener = Tts.addEventListener('tts-cancel', onCancel);
 
     return () => {
+      startListener.remove();
       finishListener.remove();
       cancelListener.remove();
     };
@@ -74,6 +90,7 @@ export const useFeedbackController = () => {
         ) {
           Tts.stop();
         }
+        isTtsSpeakingRef.current = true;
         Tts.speak(promptObj.tts);
         currentPriorityRef.current = incomingPriority;
         lastActionTimeRef.current = Date.now();
@@ -127,6 +144,8 @@ export const useFeedbackController = () => {
   const stopFeedback = useCallback(
     (resetPriority = true) => {
       Tts.stop();
+      isTtsSpeakingRef.current = false;
+      lastTtsEndTimeRef.current = Date.now();
       if (resetPriority) {
         currentPriorityRef.current = feedbackConfig.PRIORITY_IDLE;
       }
@@ -135,10 +154,17 @@ export const useFeedbackController = () => {
     [feedbackConfig.PRIORITY_IDLE],
   );
 
+  const isTtsSpeaking = useCallback(() => {
+    return (
+      isTtsSpeakingRef.current || Date.now() - lastTtsEndTimeRef.current < 400
+    );
+  }, []);
+
   return {
     uiTranscript,
     playFeedback,
     stopFeedback,
+    isTtsSpeaking,
     haptics,
   };
 };

@@ -110,8 +110,11 @@ export function analyzeFrameQuality(
       return {
         isBad: false,
         reason: '',
+        lumaMean: null,
       };
     }
+
+    const lumaMean = Math.round(mean * 10) / 10;
 
     if (mean < DARK_THRESHOLD) {
       if (debugLogging) {
@@ -124,6 +127,7 @@ export function analyzeFrameQuality(
       return {
         isBad: true,
         reason: 'Camera quá tối',
+        lumaMean,
       };
     }
 
@@ -138,6 +142,7 @@ export function analyzeFrameQuality(
       return {
         isBad: true,
         reason: 'Camera bị lóa sáng',
+        lumaMean,
       };
     }
 
@@ -169,6 +174,7 @@ export function analyzeFrameQuality(
       return {
         isBad: false,
         reason: '',
+        lumaMean,
       };
     }
 
@@ -191,12 +197,14 @@ export function analyzeFrameQuality(
       return {
         isBad: true,
         reason: 'Camera mất nét',
+        lumaMean,
       };
     }
 
     return {
       isBad: false,
       reason: 'Tốt',
+      lumaMean,
     };
   } catch (error) {
     if (debugLogging) {

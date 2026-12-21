@@ -6,7 +6,7 @@ import { Button, Text } from 'react-native-paper';
  * @param {{
  *   fps: number | null,
  *   aiFps?: number | null,
- *   latencyMetrics?: { total: number, prep: number, chw: number, infer: number, track: number } | null,
+ *   latencyMetrics?: { total: number, prep: number, chw: number, infer: number, track: number, rawDepth?: number | null, curDepth?: number | null, depthSource?: string, luma?: number | null, depthTarget?: string } | null,
  *   showProfiling?: boolean,
  *   objectList: string[],
  *   debugImage: string | null,
@@ -121,7 +121,7 @@ const DebugOverlayComponent = ({
           {showProfiling && (
             <Text variant="labelSmall" style={styles.profilingText}>
               {latencyMetrics
-                ? `Tot: ${latencyMetrics.total}ms\nPrep: ${latencyMetrics.prep}ms\n(CHW: ${latencyMetrics.chw}ms)\nYOLO: ${latencyMetrics.infer}ms\nTrk: ${latencyMetrics.track}ms`
+                ? `Tot: ${latencyMetrics.total}ms\nPrep: ${latencyMetrics.prep}ms\n(CHW: ${latencyMetrics.chw}ms)\nYOLO: ${latencyMetrics.infer}ms\nTrk: ${latencyMetrics.track}ms\nDepth(${latencyMetrics.depthSource ?? '-'}): ${latencyMetrics.curDepth ?? '-'} [M:${latencyMetrics.rawDepth ?? '-'}]\nLum: ${latencyMetrics.luma ?? '-'} | ${latencyMetrics.depthTarget ?? '-'}`
                 : 'Đang đo độ trễ...'}
             </Text>
           )}

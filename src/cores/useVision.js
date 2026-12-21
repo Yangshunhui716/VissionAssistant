@@ -379,6 +379,8 @@ export const useVision = (
               globalThis.__lastThreatCy = 0;
               globalThis.__lastAnchorDepth = 0;
               globalThis.__lastAnchorArea = 0;
+              globalThis.__lastCurDepth = 0;
+              globalThis.__lastDepthSource = '-';
               globalThis.__lastDispatchedAlertSignature = '';
               globalThis.__lastAlertDispatchTime = 0;
               if (shouldClearAlert) {
@@ -439,6 +441,8 @@ export const useVision = (
             );
 
             const dtQuality = isProfiling ? Date.now() - tQualityStart : 0;
+            globalThis.__lastLumaMean =
+              frameQuality.lumaMean !== undefined ? frameQuality.lumaMean : null;
 
             if (frameQuality.isBad) {
               if (
@@ -572,12 +576,14 @@ export const useVision = (
                   if (rawDepth > 0) {
                     globalThis.__lastAnchorDepth = rawDepth;
                     globalThis.__lastAnchorArea = task.currentArea || 0;
+                    globalThis.__lastCurDepth = rawDepth;
+                    globalThis.__lastDepthSource = 'M';
                   }
 
                   if (isProfiling) {
                     const dtMidasTotal = dtMidasPrep + dtMidasInfer + dtRoi;
                     console.log(
-                      `[Profiler #MiDaS] Total: ${dtMidasTotal}ms | Prep: ${dtMidasPrep}ms | Infer: ${dtMidasInfer}ms | Depth ROI: ${dtRoi}ms`,
+                      `[Profiler #MiDaS] Total: ${dtMidasTotal}ms | Prep: ${dtMidasPrep}ms | Infer: ${dtMidasInfer}ms | Depth ROI: ${dtRoi}ms | RawDepth: ${Math.round(rawDepth)} | Lum: ${globalThis.__lastLumaMean ?? '-'}`,
                     );
                   }
 
@@ -981,6 +987,10 @@ export const useVision = (
                         globalThis.__lastAnchorArea,
                         currentArea,
                       );
+                      if (rawDepth > 0) {
+                        globalThis.__lastCurDepth = rawDepth;
+                        globalThis.__lastDepthSource = 'I';
+                      }
                     } else if (
                       timeSinceLastMidas > visionConfig.MIDAS_TARGET_DELAY_MS &&
                       globalThis.__lastDepthMap
@@ -997,6 +1007,8 @@ export const useVision = (
                       if (rawDepth > 0) {
                         globalThis.__lastAnchorDepth = rawDepth;
                         globalThis.__lastAnchorArea = currentArea;
+                        globalThis.__lastCurDepth = rawDepth;
+                        globalThis.__lastDepthSource = 'M';
                       }
                     }
 
@@ -1038,6 +1050,20 @@ export const useVision = (
                     chw: yoloTiming?.chwMs || 0,
                     infer: dtInfer,
                     track: dtTrack,
+                    rawDepth:
+                      globalThis.__lastAnchorDepth > 0
+                        ? Math.round(globalThis.__lastAnchorDepth)
+                        : null,
+                    curDepth:
+                      globalThis.__lastCurDepth > 0
+                        ? Math.round(globalThis.__lastCurDepth)
+                        : null,
+                    depthSource: globalThis.__lastDepthSource || '-',
+                    luma: globalThis.__lastLumaMean ?? null,
+                    depthTarget:
+                      globalThis.__lastMidasTarget ||
+                      globalThis.__lastThreatTarget ||
+                      '-',
                   };
                   globalThis.__profilerCount =
                     (globalThis.__profilerCount || 0) + 1;

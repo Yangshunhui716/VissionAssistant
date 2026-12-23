@@ -363,6 +363,25 @@ const DebugPanelComponent = ({ visible, onClose }) => {
               ))}
 
             <Text variant="titleMedium" style={styles.section}>
+              Context Memory
+            </Text>
+
+            {Object.entries(config.context || {})
+              .filter(([, value]) => typeof value === 'number')
+              .map(([key, value]) => (
+                <EditableRow
+                  key={key}
+                  title={key}
+                  value={value}
+                  onChange={newValue =>
+                    updateSection('context', {
+                      [key]: newValue,
+                    })
+                  }
+                />
+              ))}
+
+            <Text variant="titleMedium" style={styles.section}>
               Feedback
             </Text>
 

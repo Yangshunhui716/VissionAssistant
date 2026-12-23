@@ -140,6 +140,12 @@ export const DEFAULT_CONFIG = {
     COMMAND_FUSE_THRESH: 0.5,
   },
 
+  context: {
+    OBJECT_TTL_MS: 10000,
+    STATIC_SNAPSHOT_TTL_MS: 30000,
+    MAX_INTERACTION_TURNS: 5,
+  },
+
   feedback: {
     TTS_RATE: 0.625,
     DEFAULT_LANGUAGE: 'vi-VN',

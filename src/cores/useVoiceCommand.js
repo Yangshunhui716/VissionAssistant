@@ -11,6 +11,20 @@ import { analyzeCommand } from '../utils/languageProcessor/intentAnalyzer';
 import { PROMPTS } from '../utils/languageProcessor/feedbackPrompts';
 import { useRuntimeConfig } from '../context/RuntimeConfigContext';
 
+/**
+ * @param {boolean} hasMicPermission
+ * @param {any} playFeedback
+ * @param {any} haptics
+ * @param {any} setAppState
+ * @param {any} setIsObstacleActive
+ * @param {any} setTargetToFind
+ * @param {any} setIsScanningGeneral
+ * @param {any} setIsScanningCurrency
+ * @param {any} setIsScanningText
+ * @param {any} stopFeedback
+ * @param {any} isTtsSpeaking
+ * @param {((event: any) => void)|null} [onCommandAnalyzed]
+ */
 export const useVoiceCommand = (
   hasMicPermission,
   playFeedback,
@@ -23,6 +37,7 @@ export const useVoiceCommand = (
   setIsScanningText,
   stopFeedback,
   isTtsSpeaking,
+  onCommandAnalyzed,
 ) => {
   const { config } = useRuntimeConfig();
   const voiceConfig = config.voice;
@@ -171,40 +186,62 @@ export const useVoiceCommand = (
         stopFeedback(true);
       }
 
+      let dispatchedResponse = null;
+
       if (intent === 'OBSTACLE_ON') {
         setTargetToFind(null);
         setIsScanningGeneral(false);
         setIsScanningText(false);
         setIsScanningCurrency(false);
         setIsObstacleActive(true);
+        dispatchedResponse = PROMPTS.obstacle.on.tts;
         playFeedback(PROMPTS.obstacle.on);
       } else if (intent === 'OBSTACLE_OFF') {
         setIsObstacleActive(false);
+        dispatchedResponse = PROMPTS.obstacle.off.tts;
         playFeedback(PROMPTS.obstacle.off);
       } else if (intent === 'FIND') {
         setIsScanningGeneral(false);
         setIsScanningText(false);
         setIsScanningCurrency(false);
-        if (targetName) setTargetToFind(targetName);
-        else playFeedback(PROMPTS.find.invalid);
+        if (targetName) {
+          dispatchedResponse = PROMPTS.find.start(targetName).tts;
+          setTargetToFind(targetName);
+        } else {
+          dispatchedResponse = PROMPTS.find.invalid.tts;
+          playFeedback(PROMPTS.find.invalid);
+        }
       } else if (intent === 'GENERAL') {
         setTargetToFind(null);
         setIsScanningText(false);
         setIsScanningCurrency(false);
+        dispatchedResponse = PROMPTS.scan.start.tts;
         setIsScanningGeneral(true);
       } else if (intent === 'CURRENCY') {
         setTargetToFind(null);
         setIsScanningGeneral(false);
         setIsScanningText(false);
+        dispatchedResponse = PROMPTS.currency.start.tts;
         setIsScanningCurrency(true);
       } else if (intent === 'TEXT') {
         setTargetToFind(null);
         setIsScanningGeneral(false);
         setIsScanningCurrency(false);
+        dispatchedResponse = PROMPTS.text.start.tts;
         setIsScanningText(true);
       } else {
         haptics.error();
+        dispatchedResponse = PROMPTS.error.invalidCommand.tts;
         playFeedback(PROMPTS.error.invalidCommand);
+      }
+
+      if (onCommandAnalyzed) {
+        onCommandAnalyzed({
+          intent,
+          targetName,
+          utterance: finalText,
+          responseText: dispatchedResponse,
+        });
       }
     } catch (e) {
       if (debugConfigRef.current.logging && !isCancelledRef.current) {

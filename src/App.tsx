@@ -30,6 +30,37 @@ import {
 } from './utils/sensorProcessor/motionDetector';
 import { buildBenchmarkCsv } from './utils/benchmark/benchmarkRecorder';
 import { PROMPTS } from './utils/languageProcessor/feedbackPrompts';
+import {
+  CONTEXT_SOURCES,
+  createSessionContext,
+} from './utils/contextProcessor/sessionContext';
+
+interface SpatialTargetMeta {
+  name?: string;
+  label?: string;
+  zone?: string | null;
+  distanceText?: string | null;
+  rawDepth?: number | null;
+  message?: string;
+}
+
+interface ObstacleContextEvent {
+  baseName: string;
+  displayAlertName: string;
+  depthText: string;
+  rawDepth: number | null;
+  motion: string;
+  threatLevel: 'CRITICAL' | 'WARNING' | 'SAFE';
+  ttc: number | null;
+  updatedAt: number;
+}
+
+interface VoiceCommandEvent {
+  intent: string;
+  targetName: string | null;
+  utterance: string;
+  responseText: string | null;
+}
 
 const AppContent: React.FC = () => {
   const camera = useCameraDevice('back');
@@ -64,8 +95,34 @@ const AppContent: React.FC = () => {
 
   const { config, isLoaded } = useRuntimeConfig();
 
+  const sessionContextRef = useRef<ReturnType<typeof createSessionContext> | null>(
+    null,
+  );
+  if (!sessionContextRef.current) {
+    sessionContextRef.current = createSessionContext(config?.context);
+  }
+
+  useEffect(() => {
+    if (config?.context && sessionContextRef.current) {
+      sessionContextRef.current.updateConfig(config.context);
+    }
+  }, [config?.context]);
+
   const { uiTranscript, playFeedback, stopFeedback, isTtsSpeaking, haptics } =
     useFeedbackController();
+
+  const handleVoiceCommandAnalyzed = useCallback(
+    (event: VoiceCommandEvent) => {
+      sessionContextRef.current?.recordTurn({
+        role: 'USER',
+        intent: event.intent,
+        utterance: event.utterance,
+        targetLabel: event.targetName,
+        responseText: event.responseText,
+      });
+    },
+    [],
+  );
 
   const { manualWakeUp, manualStop } = useVoiceCommand(
     hasMicPermission,
@@ -79,27 +136,69 @@ const AppContent: React.FC = () => {
     setIsScanningText,
     stopFeedback,
     isTtsSpeaking,
+    handleVoiceCommandAnalyzed,
   );
 
   const handleSearchComplete = useCallback(
-    (isFound: boolean, spatialMessage: string) => {
+    (
+      isFound: boolean,
+      spatialMessage: string,
+      spatialMeta?: SpatialTargetMeta | null,
+    ) => {
       setTargetToFind(null);
 
       if (isFound) {
-        playFeedback(PROMPTS.find.found(spatialMessage));
+        const promptObj = PROMPTS.find.found(spatialMessage);
+        sessionContextRef.current?.recordTarget({
+          source: CONTEXT_SOURCES.SEARCH,
+          label: spatialMeta?.name || spatialMessage,
+          zone: spatialMeta?.zone ?? null,
+          distanceText: spatialMeta?.distanceText ?? null,
+          rawDepth: spatialMeta?.rawDepth ?? null,
+          summaryText: promptObj.tts,
+        });
+        sessionContextRef.current?.recordTurn({
+          role: 'ASSISTANT',
+          intent: 'FIND_RESULT',
+          targetLabel: spatialMeta?.name || null,
+          responseText: promptObj.tts,
+        });
+        playFeedback(promptObj);
       } else {
-        playFeedback(PROMPTS.find.notFound(spatialMessage));
+        const promptObj = PROMPTS.find.notFound(spatialMessage);
+        sessionContextRef.current?.recordTurn({
+          role: 'ASSISTANT',
+          intent: 'FIND_NOT_FOUND',
+          targetLabel: spatialMessage,
+          responseText: promptObj.tts,
+        });
+        playFeedback(promptObj);
       }
     },
     [playFeedback],
   );
 
   const handleGeneralScanComplete = useCallback(
-    (foundItems: string[]) => {
+    (foundItems: string[], scanMeta?: SpatialTargetMeta | null) => {
       setIsScanningGeneral(false);
 
       if (foundItems && foundItems.length > 0) {
-        playFeedback(PROMPTS.scan.result(foundItems[0]));
+        const promptObj = PROMPTS.scan.result(foundItems[0]);
+        sessionContextRef.current?.recordTarget({
+          source: CONTEXT_SOURCES.GENERAL,
+          label: scanMeta?.label || foundItems[0],
+          zone: scanMeta?.zone ?? null,
+          distanceText: scanMeta?.distanceText ?? null,
+          rawDepth: scanMeta?.rawDepth ?? null,
+          summaryText: promptObj.tts,
+        });
+        sessionContextRef.current?.recordTurn({
+          role: 'ASSISTANT',
+          intent: 'GENERAL_RESULT',
+          targetLabel: scanMeta?.label || foundItems[0],
+          responseText: promptObj.tts,
+        });
+        playFeedback(promptObj);
       } else {
         playFeedback(PROMPTS.scan.empty);
       }
@@ -112,7 +211,19 @@ const AppContent: React.FC = () => {
       setIsScanningCurrency(false);
 
       if (currency) {
-        playFeedback(PROMPTS.currency.result(currency));
+        const promptObj = PROMPTS.currency.result(currency);
+        sessionContextRef.current?.recordTarget({
+          source: CONTEXT_SOURCES.CURRENCY,
+          label: currency,
+          summaryText: promptObj.tts,
+        });
+        sessionContextRef.current?.recordTurn({
+          role: 'ASSISTANT',
+          intent: 'CURRENCY_RESULT',
+          targetLabel: currency,
+          responseText: promptObj.tts,
+        });
+        playFeedback(promptObj);
       } else {
         playFeedback(PROMPTS.currency.empty);
       }
@@ -125,7 +236,19 @@ const AppContent: React.FC = () => {
       setIsScanningText(false);
 
       if (text) {
-        playFeedback(PROMPTS.text.result(text));
+        const promptObj = PROMPTS.text.result(text);
+        sessionContextRef.current?.recordTarget({
+          source: CONTEXT_SOURCES.TEXT,
+          label: text,
+          summaryText: promptObj.tts,
+        });
+        sessionContextRef.current?.recordTurn({
+          role: 'ASSISTANT',
+          intent: 'TEXT_RESULT',
+          targetLabel: text,
+          responseText: promptObj.tts,
+        });
+        playFeedback(promptObj);
       } else {
         playFeedback(PROMPTS.text.empty);
       }
@@ -300,6 +423,26 @@ const AppContent: React.FC = () => {
     }
   }, [playFeedback]);
 
+  const handleObstacleContextUpdate = useCallback(
+    (event: ObstacleContextEvent) => {
+      sessionContextRef.current?.recordTarget(
+        {
+          source: CONTEXT_SOURCES.OBSTACLE,
+          label: event.baseName || event.displayAlertName,
+          displayName: event.displayAlertName,
+          distanceText: event.depthText,
+          rawDepth: event.rawDepth,
+          motion: event.motion,
+          threatLevel: event.threatLevel,
+          ttc: event.ttc,
+          updatedAt: event.updatedAt,
+        },
+        event.updatedAt,
+      );
+    },
+    [],
+  );
+
   const {
     frameOutput,
     fps,
@@ -328,6 +471,7 @@ const AppContent: React.FC = () => {
     benchmarkTrigger,
     handleBenchmarkProgress,
     handleBenchmarkComplete,
+    handleObstacleContextUpdate,
   );
 
   const activeFunction = targetToFind

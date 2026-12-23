@@ -9,6 +9,7 @@ const getProminentObject = (
   'worklet';
 
   let prominentName = null;
+  let prominentBox = null;
   let maxWeight = 0;
 
   const frameCenterX = yoloBounds.padX + yoloBounds.newW / 2;
@@ -28,10 +29,18 @@ const getProminentObject = (
     if (weight > maxWeight) {
       maxWeight = weight;
       prominentName = labelsVi[obj.labelIdx];
+      prominentBox = obj;
     }
   }
 
-  return prominentName;
+  if (!prominentName) {
+    return null;
+  }
+
+  return {
+    name: prominentName,
+    box: prominentBox,
+  };
 };
 
 export const processGeneralScan = (
@@ -46,22 +55,25 @@ export const processGeneralScan = (
 
   globalThis.__scanFrameCount = (globalThis.__scanFrameCount || 0) + 1;
   globalThis.__scanResults = globalThis.__scanResults || [];
+  globalThis.__scanLastBoxes = globalThis.__scanLastBoxes || {};
 
-  const prominentName = getProminentObject(
+  const prominentItem = getProminentObject(
     parsedDetections,
     labelsVi,
     yoloBounds,
     DIST_SMOOTHING_FACTOR,
   );
 
-  if (prominentName) {
-    globalThis.__scanResults.push(prominentName);
+  if (prominentItem && prominentItem.name) {
+    globalThis.__scanResults.push(prominentItem.name);
+    globalThis.__scanLastBoxes[prominentItem.name] = prominentItem.box;
   }
 
   if (globalThis.__scanFrameCount < MAX_FRAMES) {
     return {
       status: 'SCANNING',
       result: null,
+      prominentMeta: null,
     };
   }
 
@@ -82,12 +94,21 @@ export const processGeneralScan = (
     }
   }
 
+  const bestBox = bestMatch ? globalThis.__scanLastBoxes[bestMatch] || null : null;
+
   globalThis.__scanFrameCount = 0;
   globalThis.__scanResults = [];
+  globalThis.__scanLastBoxes = {};
 
   return {
     status: 'DONE',
     result: bestMatch ? [bestMatch] : [],
+    prominentMeta: bestMatch
+      ? {
+          label: bestMatch,
+          box: bestBox,
+        }
+      : null,
   };
 };
 
@@ -96,4 +117,5 @@ export const resetGeneralScan = () => {
 
   globalThis.__scanFrameCount = 0;
   globalThis.__scanResults = [];
+  globalThis.__scanLastBoxes = {};
 };

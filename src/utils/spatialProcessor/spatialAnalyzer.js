@@ -18,7 +18,7 @@ export const getDirection = (box, bounds, spatialConfig) => {
   return 'trực diện';
 };
 
-export const analyzeSpatialObject = (
+export const analyzeSpatialObjectDetails = (
   obj,
   name,
   depthMap,
@@ -33,7 +33,14 @@ export const analyzeSpatialObject = (
     baseDir === 'trực diện' ? 'ngay phía trước' : `nằm ${baseDir}`;
 
   if (!depthMap) {
-    return `${name} ${positionText}`;
+    return {
+      message: `${name} ${positionText}`,
+      name,
+      zone: baseDir,
+      positionText,
+      distanceText: null,
+      rawDepth: null,
+    };
   }
 
   const rawDepth = getDepthFromMidas(
@@ -49,5 +56,32 @@ export const analyzeSpatialObject = (
     spatialConfig,
   ).toLowerCase();
 
-  return `${name} ${positionText}, cách ${distanceText}`;
+  return {
+    message: `${name} ${positionText}, cách ${distanceText}`,
+    name,
+    zone: baseDir,
+    positionText,
+    distanceText,
+    rawDepth,
+  };
+};
+
+export const analyzeSpatialObject = (
+  obj,
+  name,
+  depthMap,
+  yoloBounds,
+  midasBounds,
+  spatialConfig,
+) => {
+  'worklet';
+
+  return analyzeSpatialObjectDetails(
+    obj,
+    name,
+    depthMap,
+    yoloBounds,
+    midasBounds,
+    spatialConfig,
+  ).message;
 };

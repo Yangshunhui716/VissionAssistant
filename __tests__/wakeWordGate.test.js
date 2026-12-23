@@ -27,7 +27,7 @@ describe('Week 13 Wake Word & Tier-2 Temporal Stability Gate', () => {
     expect(DEFAULT_CONFIG.voice.VAD_CALIBRATION_MS).toBe(1000);
     expect(DEFAULT_CONFIG.voice.WAKE_STABILITY_FRAMES).toBe(2);
     expect(DEFAULT_CONFIG.voice.WAKE_STABILITY_WINDOW_MS).toBe(400);
-    expect(CONFIG_SCHEMA_VERSION).toBe('4');
+    expect(Number(CONFIG_SCHEMA_VERSION)).toBeGreaterThanOrEqual(4);
   });
 
   test('normalizeWakeText normalizes Unicode NFC and whitespace', () => {

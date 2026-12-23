@@ -31,7 +31,10 @@ import {
   translateDepthToText,
   interpolateDepthFromBBox,
 } from '../utils/spatialProcessor/depthCalculator';
-import { analyzeSpatialObject } from '../utils/spatialProcessor/spatialAnalyzer';
+import {
+  analyzeSpatialObjectDetails,
+  getDirection,
+} from '../utils/spatialProcessor/spatialAnalyzer';
 import { gridWeighting } from '../utils/obstacleAnalyzer/gridWeighting';
 import { updateTracks } from '../utils/obstacleAnalyzer/objectTracker';
 import { analyzeThreat } from '../utils/obstacleAnalyzer/threatAnalyzer';
@@ -70,7 +73,30 @@ let lastSpokenBaseName = '';
 let lastSpokenDepthLevel = 0;
 let lastSpokenTime = 0;
 let lastMotion = '';
+let lastContextEmitTime = 0;
+let lastContextEmitName = '';
 
+/**
+ * @param {any} photoOutput
+ * @param {boolean} isObstacleActive
+ * @param {string|null} searchTarget
+ * @param {any} onSearchComplete
+ * @param {boolean} isScanningGeneral
+ * @param {any} onGeneralScanComplete
+ * @param {boolean} isScanningCurrency
+ * @param {any} onCurrencyScanComplete
+ * @param {boolean} isScanningText
+ * @param {any} onTextScanComplete
+ * @param {any} onThreatDetected
+ * @param {any} onFrameQuality
+ * @param {any} isShaking
+ * @param {any} captureTrigger
+ * @param {any} onCaptureReportComplete
+ * @param {any} benchmarkTrigger
+ * @param {any} onBenchmarkProgress
+ * @param {any} onBenchmarkComplete
+ * @param {((event: any) => void)|null} [onObstacleContextUpdate]
+ */
 export const useVision = (
   photoOutput,
   isObstacleActive,
@@ -90,6 +116,7 @@ export const useVision = (
   benchmarkTrigger,
   onBenchmarkProgress,
   onBenchmarkComplete,
+  onObstacleContextUpdate,
 ) => {
   const { config } = useRuntimeConfig();
   const visionConfig = config.vision;
@@ -119,10 +146,13 @@ export const useVision = (
 
   const [detectedObj, setDetectedObj] = useState({
     name: '',
+    baseName: '',
     depth: '',
+    rawDepth: null,
     motion: '',
     threatLevel: 'SAFE',
     ttc: null,
+    updatedAt: 0,
   });
 
   const [fps, setFps] = useState(0);
@@ -162,10 +192,13 @@ export const useVision = (
       }
       return {
         name: '',
+        baseName: '',
         depth: '',
+        rawDepth: null,
         motion: '',
         threatLevel: 'SAFE',
         ttc: null,
+        updatedAt: 0,
       };
     });
   };
@@ -212,12 +245,36 @@ export const useVision = (
 
       return {
         name: displayAlertName,
+        baseName,
         depth: depthText,
+        rawDepth: realDepth,
         motion,
         threatLevel,
         ttc,
+        updatedAt: Date.now(),
       };
     });
+
+    if (onObstacleContextUpdate) {
+      const contextNow = Date.now();
+      if (
+        displayAlertName !== lastContextEmitName ||
+        contextNow - lastContextEmitTime >= 1000
+      ) {
+        lastContextEmitTime = contextNow;
+        lastContextEmitName = displayAlertName;
+        onObstacleContextUpdate({
+          baseName,
+          displayAlertName,
+          depthText,
+          rawDepth: realDepth,
+          motion,
+          threatLevel,
+          ttc,
+          updatedAt: contextNow,
+        });
+      }
+    }
 
     const currentDepthLevel = getDepthLevel(depthText);
 
@@ -602,7 +659,7 @@ export const useVision = (
                     ttcRes.ttc,
                   );
                 } else if (task.type === 'SEARCH') {
-                  const spatialMessage = analyzeSpatialObject(
+                  const spatialDetails = analyzeSpatialObjectDetails(
                     task.obj,
                     task.targetName,
                     currentDepthMap,
@@ -610,7 +667,12 @@ export const useVision = (
                     midasBounds,
                     spatialConfig,
                   );
-                  scheduleOnRN(onSearchComplete, true, spatialMessage);
+                  scheduleOnRN(
+                    onSearchComplete,
+                    true,
+                    spatialDetails.message,
+                    spatialDetails,
+                  );
                 }
               }
               return;
@@ -871,7 +933,7 @@ export const useVision = (
                         },
                       };
                     } else {
-                      const spatialMessage = analyzeSpatialObject(
+                      const spatialDetails = analyzeSpatialObjectDetails(
                         searchResult.item,
                         searchTarget,
                         globalThis.__lastDepthMap,
@@ -879,7 +941,12 @@ export const useVision = (
                         midasBounds,
                         spatialConfig,
                       );
-                      scheduleOnRN(onSearchComplete, true, spatialMessage);
+                      scheduleOnRN(
+                        onSearchComplete,
+                        true,
+                        spatialDetails.message,
+                        spatialDetails,
+                      );
                     }
                   } else if (searchResult.status === 'NOT_FOUND') {
                     globalThis.__searchLocked = true;
@@ -894,7 +961,41 @@ export const useVision = (
                   generalScanConfig,
                 );
                 if (scanProcess.status === 'DONE') {
-                  scheduleOnRN(onGeneralScanComplete, scanProcess.result);
+                  let generalMeta = null;
+                  const prominentMeta = scanProcess.prominentMeta;
+                  if (prominentMeta && prominentMeta.box) {
+                    const zone = getDirection(
+                      prominentMeta.box,
+                      yoloBounds,
+                      spatialConfig,
+                    );
+                    let rawDepth = null;
+                    let distanceText = null;
+                    if (globalThis.__lastDepthMap) {
+                      rawDepth = getDepthFromMidas(
+                        prominentMeta.box,
+                        globalThis.__lastDepthMap,
+                        yoloBounds,
+                        midasBounds,
+                        spatialConfig,
+                      );
+                      distanceText = translateDepthToText(
+                        rawDepth,
+                        spatialConfig,
+                      ).toLowerCase();
+                    }
+                    generalMeta = {
+                      label: prominentMeta.label,
+                      zone,
+                      rawDepth,
+                      distanceText,
+                    };
+                  }
+                  scheduleOnRN(
+                    onGeneralScanComplete,
+                    scanProcess.result,
+                    generalMeta,
+                  );
                 }
               } else if (isObstacleActive) {
                 const tTrackStart = isProfiling ? Date.now() : 0;

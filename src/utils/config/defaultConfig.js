@@ -138,6 +138,7 @@ export const DEFAULT_CONFIG = {
   intent: {
     OBJECT_FUSE_THRESH: 0.7,
     COMMAND_FUSE_THRESH: 0.5,
+    NLU_CONFIDENCE_THRESH: 0.45,
   },
 
   context: {

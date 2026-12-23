@@ -73,34 +73,61 @@ export const WAKE_GRAMMAR = [
 export const ACTION_WORDS = [
   'quét', 'nhận', 'diện', 'nhìn',
   'xem', 'đọc', 'kiểm', 'tra', 'tắt', 'ngừng',
-  'dừng', 'hủy', 'bật', 'mở', 'chạy', 
-  'giúp', 'khởi', 'động', 'xác', 'định'
+  'dừng', 'hủy', 'bật', 'mở', 'chạy',
+  'giúp', 'khởi', 'động', 'xác', 'định',
+  'mô', 'tả', 'đếm', 'tính', 'nhắc', 'nói', 'báo', 'bỏ',
 ];
 
 export const FUNCTION_KEYWORDS = {
-  OBSTACLE: ['cản', 'chướng', 
-    'ngại','cảnh','báo'],
+  OBSTACLE: ['cản', 'chướng',
+    'ngại', 'cảnh', 'báo'],
 
-  CURRENCY: ['tiền','tệ', 'tờ',
+  CURRENCY: ['tiền', 'tệ', 'tờ',
     'mệnh', 'giá', 'đồng'],
 
   TEXT: ['chữ', 'văn', 'bản',
     'tài', 'liệu', 'trang',
-    'giấy', 'câu'],
+    'giấy', 'câu', 'biển', 'nội', 'dung', 'viết'],
 
   GENERAL: ['đồ', 'xung', 'quanh',
-    'phía', 'trước'],
+    'phía', 'trước', 'khung', 'cảnh', 'cảnh vật'],
 
   FIND: ['tìm', 'kiếm', 'đâu'],
 };
 
+export const FOLLOWUP_PRONOUNS = [
+  'nó',
+  'vật đó',
+  'cái đó',
+  'vật này',
+  'cái này',
+  'thứ đó',
+  'thứ này',
+  'đằng đó',
+  'cái vừa rồi',
+  'vật vừa rồi',
+];
+
+export const FOLLOWUP_KEYWORDS = [
+  'nó', 'vật', 'thứ', 'đó', 'kia', 'này', 'đây',
+  'vừa', 'nãy', 'lúc', 'rồi', 'lần',
+  'bao', 'xa', 'gần', 'mét', 'chưa', 'lắm',
+  'đang', 'nằm', 'bên', 'trái', 'phải', 'giữa', 'trực', 'hướng', 'nào',
+  'di', 'chuyển', 'đứng', 'yên', 'tiến', 'lại', 'tới', 'nguy', 'hiểm', 'sắp', 'đụng',
+  'màu', 'sắc', 'tên', 'loại',
+  'mấy', 'nhiêu', 'tổng', 'cộng', 'nghìn', 'ngàn',
+  'lại', 'nhắc', 'nói', 'nghe', 'hỏi',
+];
+
 export const COMMON_WORDS = [
-  'cho', 'tôi', 'tui', 'giúp', 'mình',
-  'nhé', 'nha', 'đi', 'ở', 'này', 'có', 'gì', 'mắt',
-]
+  'cho', 'tôi', 'tui', 'giúp', 'mình', 'giùm', 'hộ',
+  'nhé', 'nha', 'đi', 'ở', 'này', 'có', 'gì', 'mắt', 'mặt',
+  'những', 'vậy', 'không', 'ko', 'hay', 'thế', 'thử', 'xem',
+  'thôi', 'đừng', 'nữa', 'còn', 'bạn', 'ơi', 'cái', 'chiếc', 'tấm',
+];
 
 const generateGrammar = () => {
-  const allSentences = [ 
+  const allSentences = [
     ...ACTION_WORDS,
     ...COMMON_WORDS,
     ...FUNCTION_KEYWORDS.OBSTACLE,
@@ -108,9 +135,11 @@ const generateGrammar = () => {
     ...FUNCTION_KEYWORDS.TEXT,
     ...FUNCTION_KEYWORDS.GENERAL,
     ...FUNCTION_KEYWORDS.FIND,
+    ...FOLLOWUP_PRONOUNS,
+    ...FOLLOWUP_KEYWORDS,
     ...OBJECT365_LABELS_VI,
     ...Object.keys(ALIAS_MAP),
-    ...Object.values(ALIAS_MAP)
+    ...Object.values(ALIAS_MAP),
   ];
 
   const uniqueWords = new Set();

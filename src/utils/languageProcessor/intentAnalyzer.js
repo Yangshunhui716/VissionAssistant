@@ -7,6 +7,10 @@ import {
   COMMON_WORDS,
   SYNONYM_MAP,
 } from './grammar';
+import {
+  classifyUnifiedIntent,
+  maskSlotsForNlu,
+} from './followUpClassifier';
 
 const normalizeText = text => {
   return String(text || '')
@@ -401,11 +405,93 @@ export const analyzeCommand = (rawText, intentConfig, debugLogging = false) => {
     return {
       intent: 'UNKNOWN',
       targetName: null,
+      confidence: 0,
+      referencePronoun: null,
+      requestedSide: null,
+      sourceStrategy: 'EMPTY',
     };
   }
 
-  const { OBJECT_FUSE_THRESH, COMMAND_FUSE_THRESH } = intentConfig;
+  const {
+    OBJECT_FUSE_THRESH = 0.7,
+    COMMAND_FUSE_THRESH = 0.5,
+    NLU_CONFIDENCE_THRESH = 0.45,
+  } = intentConfig || {};
 
+  // Unified Level-2 NLU on slot-masked input (<OBJ>, <REF>)
+  const slotInfo = maskSlotsForNlu(normalizedRaw);
+  const nluResult = classifyUnifiedIntent(slotInfo.maskedText);
+
+  const shouldBypassNluForSinglePronounNoise =
+    nluResult.intent === 'FIND' &&
+    !slotInfo.matchedObject &&
+    slotInfo.referencePronoun !== null;
+
+  if (
+    nluResult.intent !== 'UNKNOWN' &&
+    nluResult.confidence >= NLU_CONFIDENCE_THRESH &&
+    !shouldBypassNluForSinglePronounNoise
+  ) {
+    if (nluResult.intent === 'FIND') {
+      let resolvedTarget = slotInfo.matchedObject;
+
+      if (!resolvedTarget) {
+        const findPosMatch = slotInfo.normalizedText.match(
+          /\b(?:tìm|kiếm)\s+(.+)$/,
+        );
+        const candidateRaw = findPosMatch
+          ? findPosMatch[1].replace(/\b(ở đâu|giúp tôi|giúp tui|giúp mình|đi)\b/g, '').trim()
+          : '';
+        if (candidateRaw) {
+          const synonymTarget = applyTargetSynonyms(candidateRaw);
+          const objectMatch = fuseObject(
+            synonymTarget,
+            OBJECT_FUSE_THRESH,
+            debugLogging,
+          );
+          resolvedTarget = objectMatch?.name || null;
+        }
+      }
+
+      if (debugLogging) {
+        console.log('[intentAnalyzer] Level-2 NLU FIND:', {
+          raw: normalizedRaw,
+          masked: slotInfo.maskedText,
+          confidence: nluResult.confidence,
+          targetName: resolvedTarget,
+        });
+      }
+
+      return {
+        intent: 'FIND',
+        targetName: resolvedTarget,
+        confidence: nluResult.confidence,
+        referencePronoun: slotInfo.referencePronoun,
+        requestedSide: slotInfo.requestedSide,
+        sourceStrategy: 'LEVEL2_NLU',
+      };
+    }
+
+    if (debugLogging) {
+      console.log('[intentAnalyzer] Level-2 NLU:', {
+        raw: normalizedRaw,
+        masked: slotInfo.maskedText,
+        intent: nluResult.intent,
+        confidence: nluResult.confidence,
+      });
+    }
+
+    return {
+      intent: nluResult.intent,
+      targetName: null,
+      confidence: nluResult.confidence,
+      referencePronoun: slotInfo.referencePronoun,
+      requestedSide: slotInfo.requestedSide,
+      sourceStrategy: 'LEVEL2_NLU',
+    };
+  }
+
+  // Deterministic Rule + Fuse fallback for short/noisy Vosk transcripts
   const { sourceTokens, commandTokens } = applyCommandAliases(normalizedRaw);
 
   let aliasedCommandTokens = commandTokens;
@@ -424,21 +510,42 @@ export const analyzeCommand = (rawText, intentConfig, debugLogging = false) => {
     intent = detectIntent(classified);
   }
 
+  // Re-evaluate Level-2 NLU if alias repair cleaned a misheard phrase
+  if (intent === 'UNKNOWN' && aliasedCommandTokens.length > 0) {
+    const repairedText = aliasedCommandTokens.map(t => t.token).join(' ');
+    const repairedSlots = maskSlotsForNlu(repairedText);
+    const repairedNlu = classifyUnifiedIntent(repairedSlots.maskedText);
+    if (
+      repairedNlu.intent !== 'UNKNOWN' &&
+      repairedNlu.confidence >= NLU_CONFIDENCE_THRESH
+    ) {
+      return {
+        intent: repairedNlu.intent,
+        targetName:
+          repairedNlu.intent === 'FIND' ? repairedSlots.matchedObject : null,
+        confidence: repairedNlu.confidence,
+        referencePronoun: repairedSlots.referencePronoun,
+        requestedSide: repairedSlots.requestedSide,
+        sourceStrategy: 'LEVEL2_NLU_REPAIRED',
+      };
+    }
+  }
+
   const keywordPosition = findKeywordPosition(classified);
 
   if (debugLogging) {
-    console.log('[intentAnalyzer] raw:', normalizedRaw);
-    console.log('[intentAnalyzer] sourceTokens:', sourceTokens);
-    console.log('[intentAnalyzer] commandTokens:', aliasedCommandTokens);
-    console.log('[intentAnalyzer] classified:', classified);
+    console.log('[intentAnalyzer] fallback raw:', normalizedRaw);
     console.log('[intentAnalyzer] intent:', intent);
-    console.log('[intentAnalyzer] keyword position:', keywordPosition);
   }
 
   if (intent !== 'FIND' || !keywordPosition) {
     return {
       intent,
       targetName: null,
+      confidence: nluResult.confidence,
+      referencePronoun: slotInfo.referencePronoun,
+      requestedSide: slotInfo.requestedSide,
+      sourceStrategy: 'RULE_FALLBACK',
     };
   }
 
@@ -451,15 +558,13 @@ export const analyzeCommand = (rawText, intentConfig, debugLogging = false) => {
     debugLogging,
   );
 
-  if (debugLogging) {
-    console.log('[intentAnalyzer] rawTarget:', rawTarget);
-    console.log('[intentAnalyzer] synonymTarget:', synonymTarget);
-    console.log('[intentAnalyzer] objectMatch:', objectMatch);
-  }
-
   return {
     intent: 'FIND',
     targetName: objectMatch?.name || null,
+    confidence: nluResult.confidence,
+    referencePronoun: slotInfo.referencePronoun,
+    requestedSide: slotInfo.requestedSide,
+    sourceStrategy: 'RULE_FALLBACK',
   };
 };
 

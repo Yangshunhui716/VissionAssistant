@@ -76,12 +76,17 @@ export const PROMPTS = {
   scan: {
     start: {
       ui: 'Đang nhận diện phía trước...',
-      tts: 'Tôi đang nhận diện vật thể phía trước',
+      tts: 'Tôi đang nhận diện khung cảnh phía trước',
       priority: 6,
     },
     result: item => ({
-      ui: `Phía trước có ${item}`,
+      ui: `Phía trước: ${item}`,
       tts: `Phía trước có ${item}`,
+      priority: 5,
+    }),
+    sceneResult: description => ({
+      ui: `${description}`,
+      tts: `${description}`,
       priority: 5,
     }),
     empty: {

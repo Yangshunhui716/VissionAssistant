@@ -35,6 +35,7 @@ import {
   analyzeSpatialObjectDetails,
   getDirection,
 } from '../utils/spatialProcessor/spatialAnalyzer';
+import { extractDominantColorFromChw } from '../utils/spatialProcessor/colorAnalyzer';
 import { gridWeighting } from '../utils/obstacleAnalyzer/gridWeighting';
 import { updateTracks } from '../utils/obstacleAnalyzer/objectTracker';
 import { analyzeThreat } from '../utils/obstacleAnalyzer/threatAnalyzer';
@@ -152,6 +153,8 @@ export const useVision = (
     motion: '',
     threatLevel: 'SAFE',
     ttc: null,
+    color: null,
+    isLowLight: false,
     updatedAt: 0,
   });
 
@@ -198,6 +201,8 @@ export const useVision = (
         motion: '',
         threatLevel: 'SAFE',
         ttc: null,
+        color: null,
+        isLowLight: false,
         updatedAt: 0,
       };
     });
@@ -226,6 +231,8 @@ export const useVision = (
     motion,
     threatLevel = 'SAFE',
     ttc = null,
+    color = null,
+    isLowLight = false,
   ) => {
     const depthText =
       realDepth !== null
@@ -238,7 +245,8 @@ export const useVision = (
         prev.depth === depthText &&
         prev.motion === motion &&
         prev.threatLevel === threatLevel &&
-        prev.ttc === ttc
+        prev.ttc === ttc &&
+        prev.color === color
       ) {
         return prev;
       }
@@ -251,6 +259,8 @@ export const useVision = (
         motion,
         threatLevel,
         ttc,
+        color,
+        isLowLight,
         updatedAt: Date.now(),
       };
     });
@@ -271,6 +281,8 @@ export const useVision = (
           motion,
           threatLevel,
           ttc,
+          color,
+          isLowLight,
           updatedAt: contextNow,
         });
       }
@@ -397,13 +409,15 @@ export const useVision = (
               motion,
               threatLevel = 'SAFE',
               ttc = null,
+              color = null,
+              isLowLight = false,
             ) => {
               const depthText =
                 rawDepth !== null
                   ? translateDepthToText(rawDepth, spatialConfig)
                   : 'Đang ước tính';
 
-              const currentSignature = `${displayAlertName}|${depthText}|${motion}|${threatLevel}`;
+              const currentSignature = `${displayAlertName}|${depthText}|${motion}|${threatLevel}|${color || ''}`;
               const timeSinceLastDispatch =
                 now - (globalThis.__lastAlertDispatchTime || 0);
 
@@ -422,6 +436,8 @@ export const useVision = (
                   motion,
                   threatLevel,
                   ttc,
+                  color,
+                  isLowLight,
                 );
               }
             };
@@ -657,6 +673,8 @@ export const useVision = (
                     task.motionState,
                     ttcRes.threatLevel,
                     ttcRes.ttc,
+                    task.colorInfo ? task.colorInfo.color : null,
+                    task.colorInfo ? task.colorInfo.isLowLight : false,
                   );
                 } else if (task.type === 'SEARCH') {
                   const spatialDetails = analyzeSpatialObjectDetails(
@@ -667,6 +685,12 @@ export const useVision = (
                     midasBounds,
                     spatialConfig,
                   );
+                  spatialDetails.color = task.colorInfo
+                    ? task.colorInfo.color
+                    : null;
+                  spatialDetails.isLowLight = task.colorInfo
+                    ? task.colorInfo.isLowLight
+                    : false;
                   scheduleOnRN(
                     onSearchComplete,
                     true,
@@ -913,6 +937,12 @@ export const useVision = (
 
                   if (searchResult.status === 'FOUND') {
                     globalThis.__searchLocked = true;
+                    const searchColorInfo = extractDominantColorFromChw(
+                      yoloBuffer,
+                      searchResult.item,
+                      yoloBounds,
+                      globalThis.__lastLumaMean ?? null,
+                    );
                     const timeSinceLastMidas =
                       now - (globalThis.__lastMidasTime || 0);
 
@@ -923,6 +953,7 @@ export const useVision = (
                         type: 'SEARCH',
                         obj: searchResult.item,
                         targetName: searchTarget,
+                        colorInfo: searchColorInfo,
                         yoloBounds: {
                           padX: yoloBounds.padX,
                           padY: yoloBounds.padY,
@@ -941,6 +972,8 @@ export const useVision = (
                         midasBounds,
                         spatialConfig,
                       );
+                      spatialDetails.color = searchColorInfo.color;
+                      spatialDetails.isLowLight = searchColorInfo.isLowLight;
                       scheduleOnRN(
                         onSearchComplete,
                         true,
@@ -963,6 +996,63 @@ export const useVision = (
                 if (scanProcess.status === 'DONE') {
                   let generalMeta = null;
                   const prominentMeta = scanProcess.prominentMeta;
+                  const candidates = scanProcess.sceneCandidates || [];
+                  const sceneItems = [];
+                  const descParts = [];
+
+                  for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+                    const cand = candidates[cIdx];
+                    if (!cand || !cand.box) {
+                      continue;
+                    }
+                    const candZone = getDirection(
+                      cand.box,
+                      yoloBounds,
+                      spatialConfig,
+                    );
+                    let candRawDepth = null;
+                    let candDist = null;
+                    if (globalThis.__lastDepthMap) {
+                      candRawDepth = getDepthFromMidas(
+                        cand.box,
+                        globalThis.__lastDepthMap,
+                        yoloBounds,
+                        midasBounds,
+                        spatialConfig,
+                      );
+                      candDist = translateDepthToText(
+                        candRawDepth,
+                        spatialConfig,
+                      ).toLowerCase();
+                    }
+                    const candColor = extractDominantColorFromChw(
+                      yoloBuffer,
+                      cand.box,
+                      yoloBounds,
+                      globalThis.__lastLumaMean ?? null,
+                    );
+                    sceneItems.push({
+                      label: cand.label,
+                      count: cand.count || 1,
+                      zone: candZone,
+                      rawDepth: candRawDepth,
+                      distanceText: candDist,
+                      color: candColor.color,
+                      isLowLight: candColor.isLowLight,
+                    });
+
+                    const qtyPrefix =
+                      cand.count && cand.count > 1 ? `${cand.count} ` : '';
+                    const dirPrefix =
+                      candZone === 'trực diện'
+                        ? 'trực diện'
+                        : `${candZone}`;
+                    const distSuffix = candDist ? ` cách ${candDist}` : '';
+                    descParts.push(
+                      `${dirPrefix} có ${qtyPrefix}${cand.label}${distSuffix}`,
+                    );
+                  }
+
                   if (prominentMeta && prominentMeta.box) {
                     const zone = getDirection(
                       prominentMeta.box,
@@ -984,11 +1074,22 @@ export const useVision = (
                         spatialConfig,
                       ).toLowerCase();
                     }
+                    const prominentColor = extractDominantColorFromChw(
+                      yoloBuffer,
+                      prominentMeta.box,
+                      yoloBounds,
+                      globalThis.__lastLumaMean ?? null,
+                    );
                     generalMeta = {
                       label: prominentMeta.label,
                       zone,
                       rawDepth,
                       distanceText,
+                      color: prominentColor.color,
+                      isLowLight: prominentColor.isLowLight,
+                      sceneItems,
+                      sceneDescription:
+                        descParts.length > 0 ? descParts.join(', ') : null,
                     };
                   }
                   scheduleOnRN(
@@ -1052,6 +1153,13 @@ export const useVision = (
                     yoloBounds,
                   );
 
+                  const obstacleColorInfo = extractDominantColorFromChw(
+                    yoloBuffer,
+                    mostDangerousTarget,
+                    yoloBounds,
+                    globalThis.__lastLumaMean ?? null,
+                  );
+
                   if (shouldTriggerMidas) {
                     globalThis.__lastThreatArea = currentArea;
                     globalThis.__lastThreatCx = currentCx;
@@ -1064,6 +1172,7 @@ export const useVision = (
                       displayAlertName: displayAlertName,
                       motionState: motionState,
                       currentArea: currentArea,
+                      colorInfo: obstacleColorInfo,
                       yoloBounds: {
                         padX: yoloBounds.padX,
                         padY: yoloBounds.padY,
@@ -1126,6 +1235,8 @@ export const useVision = (
                       motionState,
                       ttcRes.threatLevel,
                       ttcRes.ttc,
+                      obstacleColorInfo.color,
+                      obstacleColorInfo.isLowLight,
                     );
                   }
                 } else {

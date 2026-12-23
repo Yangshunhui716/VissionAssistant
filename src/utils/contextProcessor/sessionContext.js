@@ -160,7 +160,12 @@ export const createSessionContext = (initialConfig = {}) => {
     const distanceText = sanitizeText(input.distanceText);
     const motion = sanitizeText(input.motion);
     const threatLevel = sanitizeText(input.threatLevel);
+    const color = sanitizeText(input.color);
+    const isLowLight = Boolean(input.isLowLight);
     const summaryText = sanitizeText(input.summaryText);
+    const sceneItems = Array.isArray(input.sceneItems)
+      ? input.sceneItems.map(item => ({ ...item }))
+      : null;
 
     const rawDepth =
       typeof input.rawDepth === 'number' && Number.isFinite(input.rawDepth)
@@ -186,6 +191,9 @@ export const createSessionContext = (initialConfig = {}) => {
       motion,
       threatLevel,
       ttc,
+      color,
+      isLowLight,
+      sceneItems,
       summaryText,
       updatedAt: timestamp,
     };

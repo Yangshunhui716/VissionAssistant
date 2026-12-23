@@ -34,6 +34,17 @@ import {
   CONTEXT_SOURCES,
   createSessionContext,
 } from './utils/contextProcessor/sessionContext';
+import { buildContextResponse } from './utils/contextProcessor/contextResponder';
+
+interface SceneItemMeta {
+  label: string;
+  count?: number;
+  zone?: string | null;
+  distanceText?: string | null;
+  rawDepth?: number | null;
+  color?: string | null;
+  isLowLight?: boolean;
+}
 
 interface SpatialTargetMeta {
   name?: string;
@@ -41,6 +52,10 @@ interface SpatialTargetMeta {
   zone?: string | null;
   distanceText?: string | null;
   rawDepth?: number | null;
+  color?: string | null;
+  isLowLight?: boolean;
+  sceneItems?: SceneItemMeta[];
+  sceneDescription?: string | null;
   message?: string;
 }
 
@@ -52,7 +67,18 @@ interface ObstacleContextEvent {
   motion: string;
   threatLevel: 'CRITICAL' | 'WARNING' | 'SAFE';
   ttc: number | null;
+  color?: string | null;
+  isLowLight?: boolean;
   updatedAt: number;
+}
+
+interface FollowUpQueryEvent {
+  intent: string;
+  targetName: string | null;
+  confidence: number;
+  referencePronoun: string | null;
+  requestedSide: string | null;
+  utterance: string;
 }
 
 interface VoiceCommandEvent {
@@ -124,6 +150,30 @@ const AppContent: React.FC = () => {
     [],
   );
 
+  const handleFollowUpQuery = useCallback(
+    (query: FollowUpQueryEvent): string | null => {
+      const ctx = sessionContextRef.current;
+      if (!ctx) {
+        return null;
+      }
+      const response = buildContextResponse(query, ctx);
+      ctx.recordTurn({
+        role: 'ASSISTANT',
+        intent: query.intent,
+        utterance: query.utterance,
+        targetLabel: response.targetLabel || null,
+        responseText: response.tts,
+      });
+      playFeedback({
+        ui: response.ui,
+        tts: response.tts,
+        priority: response.priority,
+      });
+      return response.tts;
+    },
+    [playFeedback],
+  );
+
   const { manualWakeUp, manualStop } = useVoiceCommand(
     hasMicPermission,
     playFeedback,
@@ -137,6 +187,7 @@ const AppContent: React.FC = () => {
     stopFeedback,
     isTtsSpeaking,
     handleVoiceCommandAnalyzed,
+    handleFollowUpQuery,
   );
 
   const handleSearchComplete = useCallback(
@@ -155,6 +206,8 @@ const AppContent: React.FC = () => {
           zone: spatialMeta?.zone ?? null,
           distanceText: spatialMeta?.distanceText ?? null,
           rawDepth: spatialMeta?.rawDepth ?? null,
+          color: spatialMeta?.color ?? null,
+          isLowLight: Boolean(spatialMeta?.isLowLight),
           summaryText: promptObj.tts,
         });
         sessionContextRef.current?.recordTurn({
@@ -183,13 +236,18 @@ const AppContent: React.FC = () => {
       setIsScanningGeneral(false);
 
       if (foundItems && foundItems.length > 0) {
-        const promptObj = PROMPTS.scan.result(foundItems[0]);
+        const promptObj = scanMeta?.sceneDescription
+          ? PROMPTS.scan.sceneResult(scanMeta.sceneDescription)
+          : PROMPTS.scan.result(foundItems[0]);
         sessionContextRef.current?.recordTarget({
           source: CONTEXT_SOURCES.GENERAL,
           label: scanMeta?.label || foundItems[0],
           zone: scanMeta?.zone ?? null,
           distanceText: scanMeta?.distanceText ?? null,
           rawDepth: scanMeta?.rawDepth ?? null,
+          color: scanMeta?.color ?? null,
+          isLowLight: Boolean(scanMeta?.isLowLight),
+          sceneItems: scanMeta?.sceneItems,
           summaryText: promptObj.tts,
         });
         sessionContextRef.current?.recordTurn({
@@ -435,6 +493,8 @@ const AppContent: React.FC = () => {
           motion: event.motion,
           threatLevel: event.threatLevel,
           ttc: event.ttc,
+          color: event.color ?? null,
+          isLowLight: Boolean(event.isLowLight),
           updatedAt: event.updatedAt,
         },
         event.updatedAt,

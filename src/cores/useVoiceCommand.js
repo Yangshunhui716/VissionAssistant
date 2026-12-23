@@ -8,6 +8,7 @@ import {
 } from '../utils/languageProcessor/grammar';
 import { createWakeStabilityGate } from '../utils/languageProcessor/wakeWordGate';
 import { analyzeCommand } from '../utils/languageProcessor/intentAnalyzer';
+import { isFollowUpIntent } from '../utils/languageProcessor/followUpClassifier';
 import { PROMPTS } from '../utils/languageProcessor/feedbackPrompts';
 import { useRuntimeConfig } from '../context/RuntimeConfigContext';
 
@@ -24,6 +25,7 @@ import { useRuntimeConfig } from '../context/RuntimeConfigContext';
  * @param {any} stopFeedback
  * @param {any} isTtsSpeaking
  * @param {((event: any) => void)|null} [onCommandAnalyzed]
+ * @param {((query: any) => string|null)|null} [onFollowUpQuery]
  */
 export const useVoiceCommand = (
   hasMicPermission,
@@ -38,6 +40,7 @@ export const useVoiceCommand = (
   stopFeedback,
   isTtsSpeaking,
   onCommandAnalyzed,
+  onFollowUpQuery,
 ) => {
   const { config } = useRuntimeConfig();
   const voiceConfig = config.voice;
@@ -176,7 +179,13 @@ export const useVoiceCommand = (
         console.log('[useVoiceCommand] LỆNH ĐÃ NGHE: ', finalText);
       }
 
-      const { intent, targetName } = analyzeCommand(
+      const {
+        intent,
+        targetName,
+        confidence,
+        referencePronoun,
+        requestedSide,
+      } = analyzeCommand(
         finalText,
         intentConfigRef.current,
         debugConfigRef.current.logging,
@@ -188,7 +197,16 @@ export const useVoiceCommand = (
 
       let dispatchedResponse = null;
 
-      if (intent === 'OBSTACLE_ON') {
+      if (isFollowUpIntent(intent) && onFollowUpQuery) {
+        dispatchedResponse = onFollowUpQuery({
+          intent,
+          targetName,
+          confidence,
+          referencePronoun,
+          requestedSide,
+          utterance: finalText,
+        });
+      } else if (intent === 'OBSTACLE_ON') {
         setTargetToFind(null);
         setIsScanningGeneral(false);
         setIsScanningText(false);
